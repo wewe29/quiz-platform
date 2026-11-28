@@ -358,6 +358,7 @@
 
   function onFilterChanged() {
     session.refreshOrder();
+    filters.build();     // 筛选变了 ⇒ chip 上的分面题量要跟着重算，否则数字是死的
     afterChange();
   }
 

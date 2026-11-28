@@ -62,6 +62,16 @@ function main() {
   QX.store.load('filter-keys-gate');
   QX.session.init({ store: QX.store, bus: QX.bus, judge: QX.judge, catalog: catalog });
   QX.session.setQuestions(questions);
+  QX.session.ensureSession();
+  // 2026-11-29：filters 现在按**分面口径**统计（按其余维度的当前筛选），
+  // 计数依赖 session.raw.filter ⇒ 必须像真实页面那样先 init()，
+  // 否则 tally() 拿不到筛选条件（实测：这里直接崩在 session.raw 上）。
+  // init() 需要 document ⇒ 用 harness 的最小 DOM 垫片。
+  global.document = H.fakeDocument();
+  QX.filters.init({
+    dom: QX.dom, session: QX.session, store: QX.store,
+    catalog: catalog, onChange: function () {}
+  });
   QX.filters.setCatalog(catalog);
   QX.filters.tally(questions);
 

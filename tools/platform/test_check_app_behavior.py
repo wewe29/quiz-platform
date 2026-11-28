@@ -46,6 +46,11 @@ MUTATIONS = [
     ("撤掉旧会话用时归零（污染过的用时又继续显示）",
      "    if (s.elapsedV !== ELAPSED_V) { s.elapsedMs = 0; s.elapsedV = ELAPSED_V; }\n",
      "", "归零"),
+    ("chip 计数退回全库量（筛选面板又开始说谎：70 > 42）",
+     "      if (!passes(q, f, dim)) return;\n", "", "全库"),
+    ("筛选变化后不重算面板（括号里的数不再跟着筛选走）",
+     "          renderFilters();   // 计数与高亮必须跟着筛选走，否则括号里的数是死的\n",
+     "", "分面计数"),
 ]
 
 failures = []
@@ -78,12 +83,16 @@ def run_gate(app_path):
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
-def run_calculus_tests_with_defect(root, tag, needle, repl):
+def run_calculus_tests_with_defect(root, tag, needle, repl,
+                                   test_file="core.test.js",
+                                   rel="assets/js/core/session.js"):
     """把高数模块化路径拷到临时目录，撤掉一处修复，跑它自己的单测。
 
     高数走的是**另一套架构**（多文件 core/ + ui/，自带 tools/tests/ 的
     node --test 套件），所以它的断言不归 check_app_behavior 管，而是归
     这套自带单测管 —— 但「自带单测」也得有牙齿，所以这里也做反向注入。
+
+    rel：被改的文件（相对 tools/）；test_file：跑哪个测试文件。
     """
     node = shutil.which("node") or shutil.which("node.exe")
     if not node:
@@ -92,16 +101,30 @@ def run_calculus_tests_with_defect(root, tag, needle, repl):
     if not os.path.isdir(os.path.join(src_root, "tests")):
         return 0, "高数镜像里没有 tools/tests（反向测试无法执行 ⇒ 判失败）"
     dst_root = os.path.join(root, "calculus-" + tag, "tools")
-    for rel in ("assets/js", "tests"):
-        shutil.copytree(os.path.join(src_root, rel), os.path.join(dst_root, rel))
-    sess = os.path.join(dst_root, "assets", "js", "core", "session.js")
-    b = open(sess, "rb").read()
+    for r in ("assets/js", "tests"):
+        shutil.copytree(os.path.join(src_root, r), os.path.join(dst_root, r))
+    target = os.path.join(dst_root, rel.replace("/", os.sep))
+    b = open(target, "rb").read()
     if b.count(needle) != 1:
-        return 0, "高数 session.js 的锚点命中 %d 次（应为 1）：%r" % (b.count(needle), needle[:60])
+        return 0, "高数 %s 的锚点命中 %d 次（应为 1）：%r" % (rel, b.count(needle), needle[:60])
     b = b.replace(needle, repl, 1)
-    with open(sess, "wb") as f:
+    with open(target, "wb") as f:
         f.write(b)
-    p = subprocess.run([node, "--test", os.path.join(dst_root, "tests", "core.test.js")],
+    p = subprocess.run([node, "--test", os.path.join(dst_root, "tests", test_file)],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def run_calculus_tests_clean(root, tag, test_file):
+    """正样本：高数模块化路径**未改动**的副本必须通过（证明门禁不是见谁报谁）。"""
+    node = shutil.which("node") or shutil.which("node.exe")
+    if not node:
+        return 0, "找不到 node（反向测试无法执行 ⇒ 判失败）"
+    src_root = os.path.join(PLATFORM, "sources", "calculus", "tools")
+    dst_root = os.path.join(root, "calculus-clean-" + tag, "tools")
+    for r in ("assets/js", "tests"):
+        shutil.copytree(os.path.join(src_root, r), os.path.join(dst_root, r))
+    p = subprocess.run([node, "--test", os.path.join(dst_root, "tests", test_file)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
@@ -170,6 +193,30 @@ def main():
             b"    if (s.elapsedV !== ELAPSED_V) { s.elapsedMs = 0; s.elapsedV = ELAPSED_V; }\n",
             b"")
         check("高数模块化路径的单测对「旧会话归零」缺陷报错", rc != 0,
+              "单测居然通过了：%s" % out.strip().splitlines()[-1] if out.strip() else "")
+
+        # 5) 反向样本：高数模块化路径的**分面计数**（2026-11-29 新增）
+        print("· 高数模块化路径：分面计数的正样本（未改动）必须通过")
+        rc, out = run_calculus_tests_clean(root, "facet", "filters.test.js")
+        check("高数模块化路径的分面计数单测对未改动的代码通过（不误报）", rc == 0,
+              "单测居然失败了：%s" % out.strip().splitlines()[-1] if out.strip() else "")
+
+        print("· 高数模块化路径：分面计数退回全库量后它自己的单测必须报错")
+        rc, out = run_calculus_tests_with_defect(
+            root, "facet-whole",
+            b"      if (!passes(q, f, dim)) return;\n",
+            b"",
+            test_file="filters.test.js", rel="assets/js/core/session.js")
+        check("高数模块化路径的单测对「计数退回全库量」缺陷报错", rc != 0,
+              "单测居然通过了：%s" % out.strip().splitlines()[-1] if out.strip() else "")
+
+        print("· 高数模块化路径：筛选变了不重算计数后它自己的单测必须报错")
+        rc, out = run_calculus_tests_with_defect(
+            root, "facet-norecount",
+            b"  function build() {\n    var filter = session.raw.filter;\n    recount();",
+            b"  function build() {\n    var filter = session.raw.filter;\n",
+            test_file="filters.test.js", rel="assets/js/ui/filters.js")
+        check("高数模块化路径的单测对「不重算计数」缺陷报错", rc != 0,
               "单测居然通过了：%s" % out.strip().splitlines()[-1] if out.strip() else "")
     finally:
         shutil.rmtree(root, ignore_errors=True)

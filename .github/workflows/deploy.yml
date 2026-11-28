@@ -46,11 +46,18 @@ jobs:
 
       - name: 高数模块化代码的单测（node --test）
         run: |
-          # 高数正本自带 tools/tests/（node --test：core/ui 两层），
+          # 高数正本自带 tools/tests/（node --test：core/ui/filters 三层），
           # 但**此前从来没进过 CI** —— 2026-11-22 修「用时」与「错题本计数」
           # 两处缺陷时，断言只在本地跑过，流水线管不到 ⇒ 这里接进去。
-          node --test sources/calculus/tools/tests/core.test.js
-          node --test sources/calculus/tools/tests/ui.test.js
+          #
+          # 2026-11-29 追加：这道单测**也进了本地构建链**
+          # （tools/platform/check_calculus_unit_tests.py，已登记进 gate_manifest.json）。
+          # 原因：只接 CI 不接本地 = 「检查集合两边不一样」——
+          # 本地 `build_all.py --dist` 全绿，却一条高数模块化的断言都没跑到，
+          # 与 2026-11-22 那次「本地只跑 1 道门禁、CI 跑 10 道」是同一类病。
+          python tools/platform/check_calculus_unit_tests.py
+          # 这道门禁自己也得有牙齿：撤掉修复必须报错（否则它不是门禁而是摆设）
+          python tools/platform/test_check_calculus_unit_tests.py
 
       - name: Build all subjects (content gates + export + validate)
         env:

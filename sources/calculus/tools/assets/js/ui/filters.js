@@ -7,6 +7,7 @@
   var dom = null, session = null, store = null;
   var catalog = null;
   var counts = { type: {}, diff: {}, chapter: {}, kp: {}, kind: {} };
+  var bank = [];        // 全库题目：题库不随筛选变，筛选只改**计数**
   var nodes = {};
   var onChange = null;
 
@@ -91,18 +92,28 @@
     }
   }
 
-  /** 统计各维度题量，供 chip 上显示括号数字 */
+  /**
+   * 统计各维度题量，供 chip 上显示括号数字。
+   * 口径（2026-11-29 改）：**分面计数** —— 每个维度的题量只按**其余**维度的
+   * 当前筛选统计，括号里的数字＝「切到这个选项会得到多少题」。
+   * 原来统计的是**全库题量**，于是面板上同时出现「当前筛选命中 30 题」
+   * 和「基础(229)」—— 229 > 30，数学上不可能。
+   */
   function tally(questions) {
-    counts = { type: {}, diff: {}, chapter: {}, kp: {}, kind: {} };
-    (questions || []).forEach(function (q) {
-      counts.type[q.typeGroup] = (counts.type[q.typeGroup] || 0) + 1;
-      counts.diff[q.difficulty] = (counts.diff[q.difficulty] || 0) + 1;
-      counts.chapter[String(q.chapter)] = (counts.chapter[String(q.chapter)] || 0) + 1;
-      counts.kind[(q.source && q.source.kind) || 'textbook'] = (counts.kind[(q.source && q.source.kind) || 'textbook'] || 0) + 1;
-      (q.knowledgePoints || [q.knowledgePoint]).forEach(function (k) {
-        if (k) counts.kp[k] = (counts.kp[k] || 0) + 1;
-      });
-    });
+    bank = (questions || []).slice();
+    recount();
+  }
+
+  /** 按**当前**筛选重新统计各维度题量（筛选一变就要重算，否则数字是死的）。 */
+  function recount() {
+    var f = session.raw.filter;
+    counts = {
+      type: session.facetCounts(bank, f, 'types'),
+      diff: session.facetCounts(bank, f, 'diffs'),
+      chapter: session.facetCounts(bank, f, 'chapters'),
+      kp: session.facetCounts(bank, f, 'knowledgePoints'),
+      kind: session.facetCounts(bank, f, 'kinds')
+    };
   }
 
   function chip(label, count, active, onToggle) {
@@ -216,15 +227,21 @@
   }
 
   /**
-   * 界面上真正展示的 chip 项：**只保留有题的**。
+   * 界面上真正展示的 chip 项：**只保留在当前筛选下还有题的**。
    * 一个写着「真题改编(0)」的 chip 点下去必然是空白页——那是死路，不该给用户。
+   * 但**已选中的必须留着**：它可能因为其余条件而变成 0 题，用户还得能取消它。
    */
   function visibleChipList(dim) {
-    return chipList(dim).filter(function (x) { return countOf(dim, x.key) > 0; });
+    var sel = (session.raw.filter && session.raw.filter[dim]) || [];
+    return chipList(dim).filter(function (x) {
+      if (sel.indexOf(x.key) >= 0) return true;
+      return countOf(dim, x.key) > 0;
+    });
   }
 
   function build() {
     var filter = session.raw.filter;
+    recount();          // 筛选变了就重算分面题量（否则括号里的数是上一次的）
     buildChips(nodes.types, visibleChipList('types'), 'types', counts.type);
     buildChips(nodes.diffs, visibleChipList('diffs'), 'diffs', counts.diff);
     buildChips(nodes.chapters, visibleChipList('chapters'), 'chapters', counts.chapter);
@@ -245,7 +262,9 @@
       nodes.favonly.checked = !!filter.onlyFavorite;
     }
     if (nodes.kw) {
-      nodes.kw.value = filter.kw || '';
+      // 只在真的不同时才回写：build() 每次筛选变化都会跑，
+      // 无条件回写会把光标弹回末尾（改到中间的字会被踢走）。
+      if (nodes.kw.value !== (filter.kw || '')) nodes.kw.value = filter.kw || '';
     }
   }
 
@@ -271,7 +290,7 @@
   }
 
   ns.filters = {
-    init: init, build: build, tally: tally, syncChips: syncChips, setCount: setCount,
+    init: init, build: build, tally: tally, recount: recount, syncChips: syncChips, setCount: setCount,
     setCatalog: setCatalog,
     chipList: chipList, chipKeys: chipKeys, visibleChipList: visibleChipList,
     countOf: countOf,

@@ -17,7 +17,15 @@
    "reverse_test": "test_check_app_behavior.py",
    "in_ci": true,
    "in_build_chain": true,
-   "why": "子站运行期行为：导入来源校验 / 错题本计数 / 用时口径"
+   "why": "子站运行期行为：导入来源校验 / 错题本计数 / 用时口径 / 筛选面板的分面计数"
+  },
+  {
+   "id": "calculus-unit-tests",
+   "script": "check_calculus_unit_tests.py",
+   "reverse_test": "test_check_calculus_unit_tests.py",
+   "in_ci": true,
+   "in_build_chain": true,
+   "why": "高数模块化路径（core/ + ui/ 多文件架构）的 node --test 套件：2026-11-29 之前只接了 CI、没接本地构建链 ⇒「本地全绿」一条高数断言都跑不到（D32 同类问题：检查集合两边不一样）"
   },
   {
    "id": "plan-doc",

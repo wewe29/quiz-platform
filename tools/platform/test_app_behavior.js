@@ -71,17 +71,18 @@ function check(name, cond, detail) {
   }
 }
 
-function boot(initialState) {
+function boot(initialState, questions) {
   const meta = H.defaultMeta({
     id: SUBJECT.id, name: SUBJECT.name, textbook: '测试教材',
     bankId: BANK_ID, chapters: 2, chapterLabels: { '1': '第1章', '2': '第2章' }
   });
+  const qs = questions || H.defaultQuestions();
   return H.createSandbox({
-    subject: SUBJECT, meta: meta, questions: H.defaultQuestions(),
+    subject: SUBJECT, meta: meta, questions: qs,
     storeFile: storeFile, appFile: appFile, initialState: initialState,
     storageKey: STORAGE_KEY,
     selfContained: !isPlatform,
-    bank: { id: 'test-bank', questions: H.defaultQuestions() }
+    bank: { id: 'test-bank', questions: qs }
   });
 }
 
@@ -335,6 +336,96 @@ function caseLegacyElapsedIsZeroed() {
     });
 }
 
+/* ---------- 用例 12：筛选面板的 chip 计数必须与「当前筛选」自洽 ----------
+ * 2026-11-29 浏览器实答实测的缺陷（真实线上页面）：
+ *   勾了「多选」之后，同一个面板上同时出现「当前筛选：42 题」和
+ *   「难度 基础 70 / 中等 112 / 困难 62」—— 70 > 42，数学上不可能。
+ *   根因：chip 上的括号数字统计的是**全库题量**，不是「按其余筛选条件统计」。
+ *   修法：标准分面计数（faceted count）。
+ * 这里断言的是**真实 DOM 里的 chip 文本**：grep 源码＝拿参数重放自己，
+ * 把 facetCounts 改个名字门禁就瞎了。 */
+function facetQuestions() {
+  const mk = (id, typeGroup, difficulty, chapter, answer) => ({
+    id: id, type: typeGroup, typeGroup: typeGroup, difficulty: difficulty, chapter: chapter,
+    knowledgePoint: 'kp' + chapter, source: { text: '测试来源', kind: 'textbook' },
+    stem: '题干 ' + id, options: ['甲', '乙', '丙', '丁'], answer: answer, explanation: '解析 ' + id
+  });
+  // 全库 6 题：单选 3（基础1/中等2）、多选 3（基础1/困难2）
+  return [
+    mk('f1', 'single', 'basic', 1, ['A']),
+    mk('f2', 'single', 'medium', 1, ['B']),
+    mk('f3', 'multi', 'basic', 1, ['A', 'B']),
+    mk('f4', 'multi', 'hard', 2, ['C']),
+    mk('f5', 'multi', 'hard', 2, ['D']),
+    mk('f6', 'single', 'medium', 2, ['C'])
+  ];
+}
+
+function caseFacetCountsHonest() {
+  const ctx = boot(undefined, facetQuestions());
+  /** 读某个维度下所有 chip 的 [标签, 数字] */
+  function chips(id) {
+    const box = ctx.doc.getElementById(id);
+    return (box.children || []).map((lab) => ({
+      label: lab.children[1] ? String(lab.children[1].nodeValue || '') : '',
+      count: lab.children[2] ? String(lab.children[2].textContent || '') : ''
+    }));
+  }
+  function sumOf(id) {
+    return chips(id).reduce((s, c) => s + (parseInt(c.count, 10) || 0), 0);
+  }
+  function countOf(id, label) {
+    const hit = chips(id).filter((c) => c.label === label)[0];
+    return hit ? (parseInt(hit.count, 10) || 0) : NaN;
+  }
+  /** 面板上写的「当前筛选：N 题」 */
+  function currentCount() {
+    const t = ctx.doc.getElementById('f-count').textContent || '';
+    const m = /(\d+)\s*题/.exec(t);
+    return m ? parseInt(m[1], 10) : NaN;
+  }
+  /** 真点 chip（不是改状态变量）：勾上 / 取消「多选」 */
+  function toggleType(label, on) {
+    const box = ctx.doc.getElementById('f-types');
+    const lab = (box.children || []).filter((l) => l.children[1] &&
+      String(l.children[1].nodeValue || '') === label)[0];
+    if (!lab) return false;
+    const cb = lab.children[0];
+    cb.checked = on;
+    cb.dispatch('change');
+    return true;
+  }
+
+  return H.settle().then(() => {
+    const TOTAL = 6;
+    check('未筛选时：面板写的当前筛选数＝全库题量', currentCount() === TOTAL,
+      '实际：' + currentCount());
+    check('未筛选时：难度行的计数之和＝全库题量', sumOf('f-diffs') === TOTAL,
+      '实际之和：' + sumOf('f-diffs'));
+
+    check('「多选」chip 点得动（真的接线了）', toggleType('多选', true));
+
+    const cur = currentCount();
+    check('勾了「多选」后：当前筛选＝3 题', cur === 3, '实际：' + cur);
+    check('勾了「多选」后：难度行的计数之和＝当前筛选数（分面计数）',
+      sumOf('f-diffs') === cur,
+      '难度行之和=' + sumOf('f-diffs') + '，当前筛选=' + cur);
+    check('勾了「多选」后：难度「基础」＝1（不是全库的 2）',
+      countOf('f-diffs', '基础') === 1, '实际：' + countOf('f-diffs', '基础'));
+    check('勾了「多选」后：章节行的计数之和＝当前筛选数',
+      sumOf('f-chapters') === cur,
+      '章节行之和=' + sumOf('f-chapters') + '，当前筛选=' + cur);
+    check('勾了「多选」后：题型行里选中的那项＝当前筛选数',
+      countOf('f-types', '多选') === cur, '实际：' + countOf('f-types', '多选'));
+
+    check('「多选」chip 取消得动', toggleType('多选', false));
+    check('取消后：当前筛选回到全库题量', currentCount() === TOTAL,
+      '实际：' + currentCount());
+    check('取消后：难度行的计数之和也回到全库题量', sumOf('f-diffs') === TOTAL,
+      '实际之和：' + sumOf('f-diffs'));
+  });
+}
+
 /* ---------- 主流程 ---------- */
 const DATA_CASES = [
   ['导出的文件必须带来源标识', caseExportCarriesIdentity],
@@ -349,7 +440,8 @@ const COMMON_CASES = [
   ['错题本 badge 不得说谎', caseWrongBookCountHonest],
   ['关掉页面的时间不得算进「用时」', caseTimerIgnoresClosedTabGap],
   ['重新打开页面时 hidden 标记必须重置', caseTimerResetsHiddenFlag],
-  ['旧会话被污染的「用时」必须归零', caseLegacyElapsedIsZeroed]
+  ['旧会话被污染的「用时」必须归零', caseLegacyElapsedIsZeroed],
+  ['筛选面板的 chip 计数必须与「当前筛选」自洽', caseFacetCountsHonest]
 ];
 
 (async function main() {

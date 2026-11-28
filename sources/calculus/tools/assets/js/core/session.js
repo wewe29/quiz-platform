@@ -122,23 +122,24 @@
 
   /* ---------------- 筛选与排序 ---------------- */
 
-  function passes(q, f) {
+  /** ignoreDim：算某个维度的分面题量时**跳过**这一维的约束（见 facetCounts）。 */
+  function passes(q, f, ignoreDim) {
     if (!q) return false;
-    if (f.types && f.types.length && f.types.indexOf(q.typeGroup) < 0) return false;
-    if (f.diffs && f.diffs.length && f.diffs.indexOf(q.difficulty) < 0) return false;
+    if (f.types && f.types.length && ignoreDim !== 'types' && f.types.indexOf(q.typeGroup) < 0) return false;
+    if (f.diffs && f.diffs.length && ignoreDim !== 'diffs' && f.diffs.indexOf(q.difficulty) < 0) return false;
     // 章节：chip 存的是**字符串**（String(c.n)），题目里 chapter 是**数字**。
     // 直接 indexOf 会出现 ["1"].indexOf(1) === -1 → 一点章节就命中 0 题。
     // （bank.js 里按章取题用的是 String(q.chapter) === key，两处必须一致。）
-    if (f.chapters && f.chapters.length) {
+    if (f.chapters && f.chapters.length && ignoreDim !== 'chapters') {
       var ch = String(q.chapter);
       var hitCh = f.chapters.some(function (c) { return String(c) === ch; });
       if (!hitCh) return false;
     }
-    if (f.kinds && f.kinds.length) {
+    if (f.kinds && f.kinds.length && ignoreDim !== 'kinds') {
       var kind = (q.source && q.source.kind) || 'textbook';
       if (f.kinds.indexOf(kind) < 0) return false;
     }
-    if (f.knowledgePoints && f.knowledgePoints.length) {
+    if (f.knowledgePoints && f.knowledgePoints.length && ignoreDim !== 'knowledgePoints') {
       var kps = q.knowledgePoints || [q.knowledgePoint];
       var hit = kps.some(function (k) { return f.knowledgePoints.indexOf(k) >= 0; });
       if (!hit) return false;
@@ -158,6 +159,35 @@
       if (hay.indexOf(k) < 0) return false;
     }
     return true;
+  }
+
+  /** 某道题在某个维度上的取值（知识点可能多个 ⇒ 返回数组）。 */
+  function dimKeys(q, dim) {
+    if (dim === 'types') return [q.typeGroup];
+    if (dim === 'diffs') return [q.difficulty];
+    if (dim === 'chapters') return [String(q.chapter)];
+    if (dim === 'kinds') return [(q.source && q.source.kind) || 'textbook'];
+    if (dim === 'knowledgePoints') return (q.knowledgePoints || [q.knowledgePoint]).filter(Boolean);
+    return [];
+  }
+
+  /**
+   * 某个维度的分面题量（faceted count）：只按**其余**维度的当前筛选统计。
+   * 括号里的数字＝「切到这个选项会得到多少题」：
+   *   · 没动过的那一行，几个选项加起来＝当前筛选命中数；
+   *   · 正在改的那一行，数字是 what-if（点了会得到多少题）。
+   * 2026-11-29 实测：原来这里统计的是**全库题量**，于是筛选面板上同时出现
+   * 「当前筛选命中 30 题」和「基础(229)」—— 229 > 30，数学上不可能。
+   */
+  function facetCounts(questions, f, dim) {
+    var m = {};
+    (questions || []).forEach(function (q) {
+      if (!passes(q, f, dim)) return;
+      dimKeys(q, dim).forEach(function (k) {
+        m[k] = (m[k] || 0) + 1;
+      });
+    });
+    return m;
   }
 
   function typeRank(key) {
@@ -414,6 +444,7 @@
     endSession: endSession,
     latestActive: latestActive,
     passes: passes,
+    facetCounts: facetCounts,
     computeOrder: computeOrder,
     orderIsStale: orderIsStale,
     refreshOrder: refreshOrder,

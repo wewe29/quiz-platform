@@ -334,10 +334,11 @@
   });
 
   /* ---------- 筛选与排序 ---------- */
-  function passes(q, f) {
-    if (f.types && f.types.length && f.types.indexOf(q.typeGroup) < 0) return false;
-    if (f.diffs && f.diffs.length && f.diffs.indexOf(q.difficulty) < 0) return false;
-    if (f.chapters && f.chapters.length && f.chapters.indexOf(q.chapter) < 0) return false;
+  /** ignoreDim：算某个维度的分面题量时**跳过**这一维的约束（见 facetCounts）。 */
+  function passes(q, f, ignoreDim) {
+    if (f.types && f.types.length && ignoreDim !== 'types' && f.types.indexOf(q.typeGroup) < 0) return false;
+    if (f.diffs && f.diffs.length && ignoreDim !== 'diffs' && f.diffs.indexOf(q.difficulty) < 0) return false;
+    if (f.chapters && f.chapters.length && ignoreDim !== 'chapters' && f.chapters.indexOf(q.chapter) < 0) return false;
     if (f.onlyWrong && !state.wrongBook[q.id]) return false;
     if (f.kw) {
       var k = f.kw.toLowerCase();
@@ -346,6 +347,26 @@
     }
     return true;
   }
+
+  /**
+   * 某个维度的分面题量（faceted count）：只按**其余**维度的当前筛选统计。
+   * 括号里的数字＝「切到这个选项会得到多少题」：
+   *   · 没动过的那一行，几个选项加起来＝当前筛选命中数；
+   *   · 正在改的那一行，数字是 what-if（点了会得到多少题）。
+   * 2026-11-29 实测：这里原来统计的是**全库题量**，于是筛选面板上同时出现
+   * 「当前筛选：42 题」和「难度 基础 70 / 中等 112 / 困难 62」—— 70 > 42，数学上不可能。
+   */
+  function facetCounts(dim) {
+    var f = session.filter;
+    var m = {};
+    QUESTIONS.forEach(function (q) {
+      if (!passes(q, f, dim)) return;
+      var k = dim === 'types' ? q.typeGroup : (dim === 'diffs' ? q.difficulty : q.chapter);
+      m[k] = (m[k] || 0) + 1;
+    });
+    return m;
+  }
+
   function computeOrder() {
     var f = session.filter;
     var list = QUESTIONS.filter(function (q) { return passes(q, f); });
@@ -519,12 +540,10 @@
         container.appendChild(lab);
       });
     }
-    var cntType = {}, cntDiff = {}, cntCh = {};
-    QUESTIONS.forEach(function (q) {
-      cntType[q.typeGroup] = (cntType[q.typeGroup] || 0) + 1;
-      cntDiff[q.difficulty] = (cntDiff[q.difficulty] || 0) + 1;
-      cntCh[q.chapter] = (cntCh[q.chapter] || 0) + 1;
-    });
+    // 分面题量：按**其余**维度的当前筛选统计（口径见 facetCounts 与筛选面板的说明行）
+    var cntType = facetCounts('types');
+    var cntDiff = facetCounts('diffs');
+    var cntCh = facetCounts('chapters');
     chipRow($('#f-types'), TYPE_GROUPS.map(function (t) { return { key: t.key, label: t.label, count: cntType[t.key] || 0 }; }), f.types, 'types');
     chipRow($('#f-diffs'), DIFFS.map(function (d) { return { key: d.key, label: d.label, count: cntDiff[d.key] || 0 }; }), f.diffs, 'diffs');
     chipRow($('#f-chapters'), CHAPTERS.map(function (c) { return { key: c.n, label: '第' + c.n + '章', count: cntCh[c.n] || 0 }; }), f.chapters, 'chapters');
@@ -1043,14 +1062,14 @@
       state.settings.shuffle = e.target.checked; refreshOrder(); render(); saveMerged();
     });
     $('#f-wrongonly').addEventListener('change', function (e) {
-      session.filter.onlyWrong = e.target.checked; refreshOrder(); render(); saveMerged();
+      session.filter.onlyWrong = e.target.checked; refreshOrder(); renderFilters(); render(); saveMerged();
     });
     var kwTimer = null;
     $('#f-kw').addEventListener('input', function (e) {
       var v = e.target.value;
       clearTimeout(kwTimer);
       kwTimer = setTimeout(function () {
-        session.filter.kw = v; refreshOrder(); render(); saveMerged();
+        session.filter.kw = v; refreshOrder(); renderFilters(); render(); saveMerged();
       }, 220);
     });
 

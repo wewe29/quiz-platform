@@ -54,7 +54,7 @@ class El {
     this.dataset = {};
     this.classList = makeClassList();
     this.className = '';
-    this.innerHTML = '';
+    this._innerHTML = '';
     this.textContent = '';
     this.value = '';
     this.checked = false;
@@ -68,6 +68,18 @@ class El {
     this.__listeners = {};
     this.__dataRole = null;
     this.__roleButtons = null;
+  }
+  /**
+   * innerHTML 置空 = **清空子节点**（浏览器的真实行为）。
+   * 2026-11-29 实测漏掉这条会怎样：筛选面板每次重绘都先
+   * `container.innerHTML = ''` 再 appendChild 新 chip，垫片不清 children ⇒
+   * 断言读到的 chip 是**历次重绘的累加**（难度行之和一度读出 9、15），
+   * 门禁会对着一个不存在的 DOM 报错。垫片必须像浏览器。
+   */
+  get innerHTML() { return this._innerHTML; }
+  set innerHTML(v) {
+    this._innerHTML = String(v);
+    if (!this._innerHTML) this.children = [];
   }
   addEventListener(type, fn) {
     (this.__listeners[type] = this.__listeners[type] || []).push(fn);
